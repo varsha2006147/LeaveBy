@@ -1,0 +1,9 @@
+# Keep these out of the image: smaller image, faster builds, no secrets baked in.
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+tests/
+*.db

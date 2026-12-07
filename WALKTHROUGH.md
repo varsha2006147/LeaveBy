@@ -1,0 +1,225 @@
+# LeaveBy, stage 1 walkthrough: understand what was built
+
+Read this with the code open. Each section ends with **explain-back questions**.
+If you can answer them out loud without looking, you own that part. If not,
+that's exactly what to ask about next.
+
+Suggested order: run it → follow one request end to end → then go file by file.
+
+---
+
+## 0. First, follow ONE request through the whole system
+
+`POST /routines/5/quotes` with header `X-User-Id: 1`:
+
+1. **uvicorn** receives the HTTP request and hands it to the FastAPI `app` (`main.py`).
+2. FastAPI matches the path to `quote_routine` in `routers/quotes.py`.
+3. Before running it, FastAPI resolves its **dependencies**:
+   - `DbSession` → calls `get_db()` → opens a SQLAlchemy session.
+   - `CurrentUser` → calls `get_current_user()` → reads the header, loads the user, or returns 401.
+   - `Providers` → calls `get_providers()` → the list of provider adapters.
+4. `get_owned_routine()` loads routine 5 **only if it belongs to user 1**, else 404.
+5. `fetch_and_log_quotes()` (`services/quotes.py`) asks every provider for quotes,
+   saves each one as a `Quote` row, commits, returns them sorted by price.
+6. FastAPI converts the ORM rows to JSON using `response_model=list[QuoteOut]`.
+7. `get_db()`'s `finally` closes the session.
+
+**Questions**
+- What runs before your route function's body, and in what order?
+- Where would you add a log line to record every fare comparison? Why there?
+
+---
+
+## 1. `models.py` vs `schemas.py`
+
+**Models** = database tables. **Schemas** = the API contract. They differ on purpose:
+
+| | API (schema) | Database (model) |
+|---|---|---|
+| Days | `["mon", "fri"]` | `days_mask = 17` (bitmask) |
+| Who owns it | never sent by client | `user_id` set from the authenticated user |
+| Routine places | full nested `origin` object | `origin_place_id` integer |
+
+If the client could send `user_id`, any user could create data for any other user.
+Keeping input schemas separate is a security decision, not just tidiness.
+
+**Bitmask:** Mon=1, Tue=2, Wed=4, Thu=8, Fri=16, Sat=32, Sun=64.
+Mon + Fri = 1 + 16 = 17. "Does it run Friday?" → `mask & 16 != 0`.
+
+**Money and coordinates use `Numeric`, never `Float`.** `0.1 + 0.2` in floating
+point is `0.30000000000000004`. Prices must be exact.
+
+**Questions**
+- Why does `RoutineCreate` have no `user_id` field?
+- What is the `days_mask` for Mon–Fri? For weekends only?
+- `Routine.origin_place_id` uses `ondelete="RESTRICT"` but `Place.user_id` uses `CASCADE`. Why different?
+- Why is there an index on `(routine_id, fetched_at)` and not just `routine_id`?
+
+---
+
+## 2. Ownership checks (the most important security idea here)
+
+Every "get one thing" goes through `get_owned_place()` / `get_owned_routine()`,
+which filter by **both** id **and** `user_id` in one query.
+
+Without that, user 2 could request `/routines/5` and read user 1's home address.
+That bug is called **IDOR** (Insecure Direct Object Reference), and it's one of
+the most common real-world API vulnerabilities.
+
+It returns **404, not 403**, so an attacker can't even learn that routine 5 exists.
+
+`check_places()` also verifies that both places in a new routine belong to you.
+`test_cannot_build_routine_on_someone_elses_place` proves it.
+
+**Questions**
+- What exactly would break if `get_owned_routine` only filtered by `Routine.id`?
+- Why 404 instead of 403?
+- `X-User-Id` header auth is insecure. What can an attacker do with it right now,
+  and why is it still okay to have during development?
+
+---
+
+## 3. Dependency injection (`Depends`)
+
+`deps.py` defines `DbSession` and `CurrentUser` using `Annotated[..., Depends(...)]`.
+Routes just declare them as parameters and FastAPI supplies them.
+
+Two payoffs you can already see:
+- **Swapping auth later** touches one function (`get_current_user`), not every route.
+- **Testing**: `conftest.py` uses `app.dependency_overrides[get_db] = ...` to point
+  the whole app at an in-memory SQLite DB. No code changes in the app.
+
+`get_db` uses `yield` + `finally`: code before `yield` runs before the request,
+code after runs after, even if the route raised an error. That guarantees
+sessions are always closed (no connection leaks).
+
+**Questions**
+- How would you write a test that uses a fake provider that always returns ₹50?
+  (Hint: `get_providers` is also a dependency.)
+- What happens to the DB connection if a route raises an exception halfway through?
+
+---
+
+## 4. Provider adapters (`providers/`)
+
+`RideProvider` is an abstract base class: any provider must implement `get_quotes()`.
+The rest of the app never imports a specific provider; it just loops over the list.
+
+- `MockMeterProvider`: meter-style fare, bookable. Stand-in for Namma Yatri.
+- `MockSurgeProvider`: surge climbs from 08:00 to a peak at 09:30. Stand-in for an
+  aggregator. This is what makes "leaving 10 minutes late costs more" appear in the data.
+- `_rng()` seeds randomness by provider + minute, so results are reproducible and testable.
+
+When the real Namma Yatri integration comes, it's one new file implementing
+`RideProvider`, plus one line in `registry.py`.
+
+Also note `fetch_and_log_quotes` wraps each provider in try/except: one provider
+being down must not break the comparison.
+
+**Questions**
+- What's the difference between `supports_booking` and the `bookable` field on a quote?
+- Why is the quote logic in `services/` and not inside the route? (Hint: stage 3, Celery.)
+- Why seed the random generator instead of using pure randomness?
+
+---
+
+## 5. PATCH done right
+
+```python
+for field, value in body.model_dump(exclude_unset=True).items():
+```
+
+`exclude_unset=True` returns only fields the client actually sent. So
+`PATCH {"departure_time": "08:05"}` changes the time and nothing else.
+Without it, every field you didn't send would be overwritten with `None`.
+
+**Questions**
+- What's the difference between PUT and PATCH?
+- What's the difference between a field being *unset* and being set to `null`?
+
+---
+
+## 6. Alembic migrations
+
+`models.py` describes what tables *should* look like. Alembic generates scripts that
+change a real database from its current state to that shape, in versioned steps.
+
+- `alembic/versions/0001_initial_tables.py` creates the four tables.
+- `alembic upgrade head` applies any migrations not yet applied (the container runs this on start).
+- Alembic tracks what's applied in a table called `alembic_version`.
+
+Workflow when you change a model later:
+```bash
+docker compose exec api alembic revision --autogenerate -m "add notes to routine"
+# READ the generated file. Autogenerate misses some things (renames, some constraints).
+docker compose exec api alembic upgrade head
+```
+
+**Questions**
+- Why not just call `Base.metadata.create_all()` on startup? (Hint: what happens when
+  you add a column to a table that already has a month of data?)
+- Where does Alembic get the database URL from?
+
+---
+
+## 7. Docker
+
+### Dockerfile
+- `FROM python:3.12-slim`: the base image.
+- `COPY requirements.txt` **then** `pip install` **then** `COPY . .`: layer caching.
+  Editing code doesn't re-run the slow install step.
+- `USER appuser`: don't run as root.
+- `--host 0.0.0.0`: listen on all interfaces. `127.0.0.1` inside a container is
+  only reachable from inside that container.
+
+### docker-compose.yml
+- Two services, `mysql` and `api`, on a private network. The API connects to host
+  **`mysql`** (the service name), not `localhost`.
+- `ports: "3307:3306"`: host port 3307 → container port 3306.
+- `volumes: mysql_data`: a named volume, so the database survives `docker compose down`.
+- `healthcheck` + `depends_on: condition: service_healthy`: the API waits until MySQL
+  is actually accepting queries, not just until its container has started.
+- The `./backend:/app` bind mount + `--reload` is a dev convenience: edit code on your
+  laptop, the server restarts inside the container.
+
+**Questions**
+- Inside the `api` container, why does `localhost:3306` NOT reach MySQL?
+- What's the difference between an image and a container?
+- What's the difference between `docker compose down` and `docker compose down -v`?
+- If you change `requirements.txt`, what do you need to run? If you change `routers/places.py`?
+- Why is `.env` in `.gitignore` but `.env.example` committed?
+
+---
+
+## 8. Tests (`tests/`)
+
+14 tests, three kinds:
+- **Happy paths**: create, list, patch, quote + history.
+- **Validation**: bad days, same origin/destination, duplicate phone, deleting a place in use.
+- **Security**: another user can't read, delete, or quote your routine, or build a routine on your place.
+
+Plus provider tests, including the one that matters most for the product:
+`test_leaving_later_in_morning_peak_costs_more`.
+
+**Exercise:** write one test yourself: updating a routine to use a place you don't
+own should return 404. Then run `pytest -q`.
+
+---
+
+## Known limitations (on purpose, fixed in later stages)
+
+- **Auth is fake** (`X-User-Id`). Next: phone OTP + JWT.
+- **Times**: DB datetimes are stored in UTC. `departure_time` is local (IST) wall-clock time.
+- **No booking yet.** `book()` raises `NotImplementedError`. Stage 4.
+- **No scheduler yet.** Night-before check-in and morning pre-fetch come with Celery + Redis in stage 3.
+- **Mock fares are illustrative**, not real tariffs.
+
+## What's next
+
+| Stage | Adds |
+|---|---|
+| 2 | Real auth (OTP + JWT) |
+| 3 | Redis + Celery + Beat: scheduled price logging, check-ins, pre-fetch |
+| 4 | Booking state machine against the mock provider |
+| 5 | React PWA + Web Push |
+| 6 | Real Namma Yatri / Beckn adapter |

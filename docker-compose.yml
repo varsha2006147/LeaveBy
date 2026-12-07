@@ -1,0 +1,42 @@
+# Run everything with:  docker compose up --build
+# API docs:             http://localhost:8000/docs
+#
+# Services find each other by service name: the api connects to host "mysql",
+# not "localhost". Compose puts them on a shared private network.
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "3307:3306"   # host:container. 3307 on your laptop so it won't clash with a local MySQL.
+    volumes:
+      - mysql_data:/var/lib/mysql   # named volume: data survives `docker compose down`
+    healthcheck:
+      # "Is MySQL actually ready for queries?" (not just "has the container started?")
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}
+    ports:
+      - "8000:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy   # wait for the healthcheck, not just container start
+    # Dev only: mount your code into the container and auto-reload on save,
+    # so you don't rebuild the image after every edit.
+    volumes:
+      - ./backend:/app
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+volumes:
+  mysql_data:
