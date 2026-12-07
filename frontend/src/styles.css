@@ -224,3 +224,7 @@ a { color: inherit; }
 .welcome .btn:hover { background: #ffdc66; }
 .welcome .error { color: #ffd9c7; }
 .demo-banner { font-size: 13px; color: var(--muted); text-align: center; }
+
+/* Amber meter, for the green welcome screen: red digits clash with green; amber picks up the hood yellow. */
+.meter--amber .seg__ghost { color: #2e2208; }
+.meter--amber .seg__lit { color: #ffb21e; text-shadow: 0 0 6px rgba(255, 178, 30, 0.7), 0 0 18px rgba(255, 178, 30, 0.3); }

@@ -39,7 +39,7 @@ export default function Welcome() {
   return (
     <main className="welcome" style={{ minHeight: "100dvh" }}>
       <form className="page page--bare" onSubmit={submit} noValidate>
-        <div className="meter" style={{ marginTop: 24 }} aria-hidden="true">
+        <div className="meter meter--amber" style={{ marginTop: 24 }} aria-hidden="true">
           <div className="meter__top"><span className="meter__brand">LeaveBy</span><span>leave by</span></div>
           <div className="meter__window" style={{ gridTemplateColumns: "1fr" }}>
             <span style={{ justifySelf: "end" }}><Seg value="8:10" /></span>
