@@ -1,0 +1,11 @@
+{
+  "name": "LeaveBy",
+  "short_name": "LeaveBy",
+  "description": "Know the minute to leave for your daily auto.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eceee7",
+  "theme_color": "#1d6a44",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

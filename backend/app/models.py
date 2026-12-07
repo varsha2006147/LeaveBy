@@ -5,6 +5,7 @@ Relationships:
     User 1──* Routine   (each routine points to an origin Place and a destination Place)
     Routine 1──* Quote  (every price we ever fetch is logged here — this is the
                          dataset v2's "leave earlier, save money" feature needs)
+    Quote   1──1 Booking (a booking always starts from a specific quote the user saw)
 """
 from datetime import datetime, time, timezone
 from decimal import Decimal
@@ -96,3 +97,27 @@ class Quote(Base):
 
     # The history query is "quotes for routine X, in time order" — index exactly that.
     __table_args__ = (Index("ix_quotes_routine_fetched", "routine_id", "fetched_at"),)
+
+
+class Booking(Base):
+    __tablename__ = "bookings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    routine_id: Mapped[int | None] = mapped_column(
+        ForeignKey("routines.id", ondelete="SET NULL"), nullable=True
+    )
+    quote_id: Mapped[int] = mapped_column(ForeignKey("quotes.id", ondelete="RESTRICT"), unique=True)
+    provider: Mapped[str] = mapped_column(String(50))
+    vehicle_type: Mapped[str] = mapped_column(String(30))
+    price: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    # The cheapest OTHER provider's price for the same vehicle at the same moment.
+    # price vs alt_price is how "you saved ₹X" is calculated — honestly, per booking.
+    alt_price: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), nullable=True)
+    reference: Mapped[str] = mapped_column(String(64))
+    # True when the provider is a mock: nothing real was ordered.
+    simulated: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # "This month's bookings for user X" is the summary query.
+    __table_args__ = (Index("ix_bookings_user_created", "user_id", "created_at"),)

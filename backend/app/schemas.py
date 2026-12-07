@@ -36,6 +36,10 @@ class UserCreate(BaseModel):
     phone: str = Field(pattern=r"^\+?[0-9]{10,14}$")
 
 
+class SessionRequest(BaseModel):
+    phone: str = Field(pattern=r"^\+?[0-9]{10,14}$")
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)  # lets Pydantic read ORM objects
 
@@ -144,3 +148,55 @@ class QuoteOut(BaseModel):
     bookable: bool
     distance_km: Decimal
     fetched_at: datetime
+
+
+# ---------- Leave-by forecast ----------
+class ForecastSlot(BaseModel):
+    time: time  # local departure time
+    price: Decimal  # cheapest auto fare expected if you leave at `time`
+    source: str  # "history" (your own logged prices) or "estimate" (providers' current pricing)
+    samples: int  # how many logged prices the history figure is based on (0 for estimates)
+
+
+class ForecastOut(BaseModel):
+    routine_id: int
+    date: str  # YYYY-MM-DD the forecast is for
+    usual_time: time
+    usual_price: Decimal
+    leave_by: time
+    leave_by_price: Decimal
+    saving: Decimal  # usual_price - leave_by_price, never negative
+    late_time: time
+    late_price: Decimal  # what it costs if you leave 15 minutes after your usual time
+    slots: list[ForecastSlot]
+
+
+# ---------- Bookings ----------
+class BookingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    routine_id: int | None
+    provider: str
+    vehicle_type: str
+    price: Decimal
+    alt_price: Decimal | None
+    reference: str
+    simulated: bool
+    created_at: datetime
+
+
+class SpendSummary(BaseModel):
+    month: str  # YYYY-MM
+    rides: int
+    spent: Decimal
+    saved: Decimal  # sum of (alt_price - price) where the booking was cheaper than the alternative
+    average_fare: Decimal | None
+
+
+# ---------- Place search ----------
+class PlaceSearchResult(BaseModel):
+    name: str
+    address: str
+    lat: Decimal
+    lng: Decimal

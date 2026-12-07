@@ -33,6 +33,8 @@ class ProviderQuote:
 class RideProvider(ABC):
     name: str
     supports_booking: bool = False
+    # Mock providers say so, so the app can label their bookings as practice runs.
+    is_mock: bool = False
 
     @abstractmethod
     def get_quotes(self, origin: Location, destination: Location, at: datetime) -> list[ProviderQuote]:

@@ -2,16 +2,18 @@
 
 They let the whole app work before any real integration exists.
 
-- MockMeterProvider behaves like Namma Yatri: fixed meter-style fare, no surge,
-  bookable through our app.
-- MockSurgeProvider behaves like an aggregator: base fare plus a surge that
-  rises through the morning peak. This is what makes "leaving 5 minutes late
+- MockMeterProvider behaves like Namma Yatri: meter-style fare, no surge, bookable
+  through our app. In the morning peak drivers expect a pickup tip on top of the
+  meter, which ramps up from 08:00 (that's how "fixed" fares still get pricier late).
+- MockSurgeProvider behaves like an aggregator: slightly below meter off-peak
+  (app discounts), plus a surge that rises through the morning peak. This is what makes "leaving 5 minutes late
   costs more" show up in the data.
 
 All fare numbers are ILLUSTRATIVE, not real tariffs.
 """
 import math
 import random
+import secrets
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
@@ -48,15 +50,29 @@ def _rng(provider: str, at: datetime) -> random.Random:
 class MockMeterProvider(RideProvider):
     name = "mock_meter"
     supports_booking = True
+    is_mock = True
+
+    def book(self, quote):
+        """Pretend to book. Returns a reference that is obviously not real."""
+        return f"DEMO-{secrets.token_hex(3).upper()}"
+
+    @staticmethod
+    def peak_tip(local: datetime) -> float:
+        """Rupees drivers expect on top of the meter: 0 before 08:00, rising to ₹30 by 09:15, gone after 10:00."""
+        minutes = local.hour * 60 + local.minute
+        if 8 * 60 <= minutes < 10 * 60:
+            return round(min(30.0, (minutes - 8 * 60) * 30 / 75))
+        return 0.0
 
     def get_quotes(self, origin, destination, at):
         km = road_distance_km(origin, destination)
         rng = _rng(self.name, at)
+        tip = self.peak_tip(at.astimezone(IST))
         return [
             ProviderQuote(
                 provider=self.name,
                 vehicle_type="auto",
-                price=money(meter_fare(km)),
+                price=money(meter_fare(km) + tip),
                 eta_minutes=rng.randint(2, 9),
                 distance_km=money(km),
                 bookable=True,
@@ -67,6 +83,7 @@ class MockMeterProvider(RideProvider):
 class MockSurgeProvider(RideProvider):
     name = "mock_surge"
     supports_booking = False  # estimate-only, like a closed app
+    is_mock = True
 
     @staticmethod
     def surge_multiplier(local: datetime) -> float:
@@ -87,7 +104,7 @@ class MockSurgeProvider(RideProvider):
         surge = self.surge_multiplier(local)
         noise = rng.uniform(0.95, 1.05)  # real prices wobble a little
         quotes = []
-        for vehicle, base_mult in (("auto", 1.1), ("bike", 0.6)):
+        for vehicle, base_mult in (("auto", 0.95), ("bike", 0.6)):
             price = meter_fare(km) * base_mult * surge * noise
             quotes.append(
                 ProviderQuote(

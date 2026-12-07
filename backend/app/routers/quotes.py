@@ -1,7 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
 from app.deps import CurrentUser, DbSession
@@ -9,7 +9,8 @@ from app.models import Quote
 from app.providers.base import Location, RideProvider
 from app.providers.registry import get_providers
 from app.routers.routines import get_owned_routine
-from app.schemas import AdhocQuoteRequest, QuoteOut
+from app.schemas import AdhocQuoteRequest, ForecastOut, QuoteOut
+from app.services.forecast import IST, forecast
 from app.services.quotes import fetch_and_log_quotes
 
 router = APIRouter(tags=["quotes"])
@@ -55,3 +56,19 @@ def quote_history(
         .where(Quote.routine_id == routine.id, Quote.fetched_at >= since)
         .order_by(Quote.fetched_at.desc())
     ).all()
+
+
+@router.get("/routines/{routine_id}/forecast", response_model=ForecastOut)
+def leave_by_forecast(
+    routine_id: int,
+    user: CurrentUser,
+    db: DbSession,
+    providers: Providers,
+    day: date | None = None,
+):
+    """Expected cheapest auto fare for every 5 minutes around the usual time, and when to leave."""
+    routine = get_owned_routine(db, user, routine_id)
+    try:
+        return forecast(db, providers, routine, day or datetime.now(IST).date())
+    except LookupError as e:
+        raise HTTPException(503, str(e))

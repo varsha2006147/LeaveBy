@@ -206,11 +206,64 @@ own should return 404. Then run `pytest -q`.
 
 ---
 
+## 9. Stage 2: the leave-by forecast, booking, and the app
+
+Follow the same habit: run it, follow one request, then read the files.
+
+### `services/forecast.py`: "when should I leave?"
+
+`GET /routines/5/forecast?day=2026-12-08` builds 13 slots: 30 minutes before your usual time to 30 after, every 5 minutes. For each slot:
+
+1. **History first.** It looks at quotes logged for this routine in the last 28 days, within ±2.5 minutes of that time of day, and takes the cheapest auto at each fetch. With at least 3 of those, it uses the **median**. Median, not mean, so one odd surge doesn't skew it.
+2. **Estimate otherwise.** It asks every provider for a price *as if* it were that time. These are **not logged**, because nobody was shown them.
+
+Then it recommends: the **latest** slot, no later than your usual time, within ₹5 of the cheapest. It only moves you earlier if that saves at least ₹5.
+
+**Questions**
+- Why must forecast estimates never be saved to the `quotes` table?
+- With usual time 08:40, prices ₹100 at 08:15 and ₹103 at 08:30, which slot is recommended, and why not 08:15?
+- Why does `_history_by_minute` add `tzinfo` to `fetched_at`? (Hint: SQLite.)
+
+### `services/bookings.py`: booking safely
+
+`POST /quotes/{id}/book` refuses, in order:
+- someone else's quote → **404** (same IDOR rule as places),
+- an estimate-only quote → **409**,
+- a quote older than 10 minutes → **409** ("refresh prices"),
+- a quote already booked → **409**. The database backs this up with `UNIQUE(quote_id)`, so two taps at once still can't double-book.
+
+`alt_price` is the cheapest *other* provider's fare for the same vehicle from the **same fetch**. "You saved ₹X" is calculated per booking from data the user actually saw, never from a made-up "normal price".
+
+`simulated` comes from `provider.is_mock`, so the app can say plainly that no auto is coming.
+
+**Questions**
+- Why compare `fetched_at` exactly when looking for `alt_price`?
+- What would go wrong if the uniqueness check lived only in Python and not in the database?
+
+### Mock providers got more realistic
+
+`MockMeterProvider` now adds a **peak pickup tip** (₹0 before 08:00, rising to ₹30 by 09:15). `MockSurgeProvider` is slightly *below* meter off-peak, like an app discount. Together they reproduce the real pattern: leave late and pay more, even on "fixed" meter fares.
+
+### Small things worth knowing
+- `routers/places_search.py` proxies OpenStreetMap search, because Nominatim requires an identifying User-Agent that browsers can't set. It's included **before** `places.router` so `/places/search` isn't parsed as `/places/{place_id}`.
+- `POST /users/session` is a **dev-only** sign-in by phone. It is exactly as insecure as `X-User-Id`, and is removed with real auth.
+- `CORSMiddleware` lets the web app on `localhost:5173` call the API on `:8000`.
+
+### `frontend/`
+- `api.ts`: one typed function per endpoint. It sends `X-User-Id` from `localStorage`.
+- `state.tsx`: the signed-in user and their routines, shared by every screen.
+- `screens/Today.tsx`: forecast, the meter, the fare strip, live prices and booking.
+- `format.ts`: time, rupees, days, and `nextRide()`, which decides whether to show today's or the next day's commute.
+
+**Exercise:** add a "Leave in N minutes" countdown under the meter when the next ride is today. All the data you need is already in the forecast response.
+
+---
+
 ## Known limitations (on purpose, fixed in later stages)
 
 - **Auth is fake** (`X-User-Id`). Next: phone OTP + JWT.
 - **Times**: DB datetimes are stored in UTC. `departure_time` is local (IST) wall-clock time.
-- **No booking yet.** `book()` raises `NotImplementedError`. Stage 4.
+- **Booking is simulated.** Only the mock meter provider "books", and bookings are marked `simulated`.
 - **No scheduler yet.** Night-before check-in and morning pre-fetch come with Celery + Redis in stage 3.
 - **Mock fares are illustrative**, not real tariffs.
 
@@ -220,6 +273,6 @@ own should return 404. Then run `pytest -q`.
 |---|---|
 | 2 | Real auth (OTP + JWT) |
 | 3 | Redis + Celery + Beat: scheduled price logging, check-ins, pre-fetch |
-| 4 | Booking state machine against the mock provider |
-| 5 | React PWA + Web Push |
+| 4 | Booking state machine (accepted, arriving, cancelled) |
+| 5 | Web Push notifications |
 | 6 | Real Namma Yatri / Beckn adapter |
