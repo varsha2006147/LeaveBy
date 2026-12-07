@@ -27,6 +27,11 @@ It started from a real problem: leaving five minutes late on a daily commute oft
 - **One-tap booking** for providers that support it, with a 10-minute freshness limit on fares and no double-booking.
 - **Spend this month.** Rides, spend, and money saved, where "saved" is honest: it compares each booking with the next-cheapest auto at the moment you booked.
 - **Routines.** Change the time, days, or pause a commute.
+- **Reminders that work while the app is closed:**
+  - **Night check-in** (9 pm by default): "Going to College tomorrow? Leave by 8:15 to pay about ₹106." Answer **Yes** or **Skip tomorrow** right from the notification.
+  - **Morning alert** a few minutes before your leave-by time. LeaveBy pre-loads fresh fares first, then sends "Leave by 8:15. Meter auto ₹106, 4 min away" with a **Book ₹106** button that books without opening the app.
+  - **Price logging** every 5 minutes around your usual time on commute days, so the forecast learns your route on its own.
+  - **Plan tomorrow:** a different time just once, or a day off.
 
 > **Development status:** ride providers are still **mocks** with illustrative fares. Bookings are marked as practice bookings, and no auto is ordered.
 
@@ -40,7 +45,7 @@ The design is built around the Bengaluru auto-rickshaw: its green body, its yell
 
 ## Tech stack
 
-**Backend:** FastAPI, SQLAlchemy 2, Alembic, MySQL 8, Docker Compose, pytest
+**Backend:** FastAPI, SQLAlchemy 2, Alembic, MySQL 8, Celery + Redis + Beat, Web Push (VAPID), Docker Compose, pytest
 **Frontend:** React 19, TypeScript, Vite, React Router, as an installable web app
 
 ## Getting started
@@ -49,7 +54,8 @@ The design is built around the Bengaluru auto-rickshaw: its green body, its yell
 
 ```bash
 cp .env.example .env        # then change the passwords
-docker compose up --build   # API on http://localhost:8000, docs at /docs
+docker compose run --rm api python -m app.scripts.make_vapid_keys   # paste the two lines into .env
+docker compose up --build   # MySQL, Redis, API (http://localhost:8000/docs), Celery worker and Beat
 ```
 
 **Frontend**
@@ -60,7 +66,9 @@ npm install
 npm run dev                 # http://localhost:5173
 ```
 
-Sign in with any 10-digit number. A new number creates an account, then you set up your daily ride.
+Sign in with any 10-digit number. A new number creates an account, then you set up your daily ride. Turn on reminders under **Routines**.
+
+Browsers only allow notifications on HTTPS or localhost, so to get reminders on your phone, deploy LeaveBy or use a tunnel such as ngrok. On iPhone, add it to the Home Screen first.
 
 ## API
 
@@ -75,6 +83,10 @@ Sign in with any 10-digit number. A new number creates an account, then you set 
 | `GET /routines/{id}/quotes/history` | Logged prices |
 | `POST /quotes/{id}/book` | Book a fresh, bookable quote |
 | `GET /bookings`, `GET /bookings/summary` | Ride history and this month's spend |
+| `GET/PATCH /me/reminders` | Check-in time and how early the morning alert comes |
+| `GET /push/public-key`, `POST/DELETE /push/subscriptions`, `POST /push/test` | Web Push setup |
+| `GET /checkins?day=`, `PUT /checkins/{routine}/{day}` | Going, skipping, or a different time for one day |
+| `POST /notifications/action` | Notification buttons (one-time token, no login) |
 
 ## Running tests
 
@@ -82,7 +94,7 @@ Sign in with any 10-digit number. A new number creates an account, then you set 
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest -q                   # 27 tests
+pytest -q                   # 39 tests
 ```
 
 ## Project structure
@@ -91,15 +103,17 @@ pytest -q                   # 27 tests
 backend/
   app/
     routers/     API endpoints
-    services/    business logic: quotes, forecast, bookings
+    services/    business logic: quotes, forecast, bookings, reminders, push
+    worker.py    Celery app and the once-a-minute tick
     providers/   ride provider adapters (mock now, Namma Yatri planned)
     models.py    database tables
     schemas.py   request and response shapes
-  alembic/       database migrations (0001 tables, 0002 bookings)
+  alembic/       database migrations (0001 tables, 0002 bookings, 0003 reminders)
   tests/
 frontend/
   src/
-    screens/     Welcome, Setup, Today, Routines, Rides
+    screens/     Welcome, Setup, Today, Routines (+ reminders), Rides, CheckIn
+  public/sw.js   service worker: shows reminders, handles their buttons
     components.tsx, api.ts, format.ts, state.tsx, styles.css
 docker-compose.yml
 ```
@@ -109,7 +123,6 @@ See [WALKTHROUGH.md](WALKTHROUGH.md) for a detailed explanation of how the code 
 ## Roadmap
 
 - Real auth: phone OTP and JWT, replacing the `X-User-Id` dev header
-- Scheduled price logging and a night-before check-in (Redis, Celery, Beat)
-- Push notifications: "Leave in 10 minutes. Your auto is ₹96 right now."
+- A native Android app for alarm-style morning alerts (web notifications can't ring through silent mode)
 - A real Namma Yatri / Beckn adapter for live fares and booking
 - Trip sharing with a trusted contact

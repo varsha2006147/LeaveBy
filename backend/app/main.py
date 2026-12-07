@@ -5,7 +5,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.deps import DbSession
-from app.routers import bookings, places, places_search, quotes, routines, users
+from app.routers import bookings, places, places_search, quotes, reminders, routines, users
 
 app = FastAPI(title=settings.app_name)
 
@@ -23,6 +23,7 @@ app.include_router(places.router)
 app.include_router(routines.router)
 app.include_router(quotes.router)
 app.include_router(bookings.router)
+app.include_router(reminders.router)
 
 
 @app.get("/health", tags=["meta"])

@@ -10,7 +10,7 @@ Naming convention:
     XUpdate -> request body for PATCH (every field optional)
     XOut    -> response body
 """
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated
 
@@ -200,3 +200,50 @@ class PlaceSearchResult(BaseModel):
     address: str
     lat: Decimal
     lng: Decimal
+
+
+# ---------- Reminders (stage 3) ----------
+class ReminderSettings(BaseModel):
+    checkin_time: time  # night-before check-in, local time
+    remind_minutes: int = Field(ge=0, le=60)  # morning alert this many minutes before leave-by
+    devices: int = 0  # how many browsers/phones get notifications (read-only)
+
+
+class ReminderSettingsUpdate(BaseModel):
+    checkin_time: time | None = None
+    remind_minutes: int | None = Field(default=None, ge=0, le=60)
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(max_length=200)
+    auth: str = Field(max_length=100)
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(max_length=500, pattern=r"^https://")
+    keys: PushKeys
+
+
+class CheckInOut(BaseModel):
+    routine: RoutineOut
+    day: date
+    status: str  # pending | going | skipped
+    departure_time: time  # the time for this day (override, or the routine's usual)
+    is_override: bool
+    planned_leave_by: time | None
+
+
+class CheckInUpdate(BaseModel):
+    status: str = Field(pattern=r"^(going|skipped)$")
+    departure_time: time | None = None  # leave at a different time just this once
+
+
+class NotificationAction(BaseModel):
+    token: str = Field(min_length=10, max_length=100)
+    action: str = Field(pattern=r"^(going|skip|book)$")
+
+
+class NotificationActionResult(BaseModel):
+    ok: bool
+    message: str
+    booking: BookingOut | None = None

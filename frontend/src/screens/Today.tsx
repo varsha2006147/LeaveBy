@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Booking, type Forecast, type Quote, type Routine } from "../api";
 import { AutoIcon, BikeIcon, Seg } from "../components";
-import { clock, clockText, minutesOf, nextRide, providerName, PROVIDERS, rupees, vehicleName } from "../format";
+import { clock, clockText, greeting, minutesOf, nextRide, providerName, PROVIDERS, rupees, vehicleName } from "../format";
 import { useApp } from "../state";
 
 function Meter({ routine, f, when }: { routine: Routine; f: Forecast | null; when: string }) {
@@ -220,7 +220,7 @@ export default function Today() {
   if (!routine)
     return (
       <main className="page">
-        <h1 className="h1">Good morning{user ? `, ${user.name.split(" ")[0]}` : ""}</h1>
+        <h1 className="h1">{greeting(user?.name)}</h1>
         <div className="card">
           <h2 className="h2">{routines.length ? "All your routines are paused" : "No daily ride yet"}</h2>
           <p className="p muted">Add the trip you take most days, and LeaveBy will start telling you the cheapest time to leave.</p>
@@ -234,7 +234,7 @@ export default function Today() {
   return (
     <main className="page">
       <header className="stack" style={{ gap: 4 }}>
-        <p className="p muted">Good morning{user ? `, ${user.name.split(" ")[0]}` : ""}</p>
+        <p className="p muted">{greeting(user?.name)}</p>
         <h1 className="h1">{ride ? `${ride.label}'s ride` : "No ride scheduled"}</h1>
         {active.length > 1 && (
           <div className="row" style={{ flexWrap: "wrap", gap: 8, marginTop: 8 }} role="group" aria-label="Routine">
@@ -271,6 +271,14 @@ export default function Today() {
           <p className="p">This routine doesn't run on any day. Pick its days in Routines.</p>
         </div>
       )}
+
+      <Link className="card" to="/checkin" style={{ textDecoration: "none", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span className="stack" style={{ gap: 2 }}>
+          <strong>Plan tomorrow</strong>
+          <span className="small muted">Going as usual, a different time, or a day off</span>
+        </span>
+        <span aria-hidden="true" style={{ color: "var(--auto)", fontWeight: 700 }}>Open</span>
+      </Link>
 
       {err && <p className="error">{err}</p>}
       <p className="demo-banner">Fares come from demo providers while LeaveBy is in development.</p>

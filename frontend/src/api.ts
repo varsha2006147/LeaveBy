@@ -50,6 +50,15 @@ export type Booking = {
 };
 export type Summary = { month: string; rides: number; spent: string; saved: string; average_fare: string | null };
 export type SearchResult = { name: string; address: string; lat: string; lng: string };
+export type Reminders = { checkin_time: string; remind_minutes: number; devices: number };
+export type CheckIn = {
+  routine: Routine;
+  day: string;
+  status: "pending" | "going" | "skipped";
+  departure_time: string;
+  is_override: boolean;
+  planned_leave_by: string | null;
+};
 
 export class ApiError extends Error {
   status: number;
@@ -129,4 +138,17 @@ export const api = {
   book: (quoteId: number) => request<Booking>(`/quotes/${quoteId}/book`, { method: "POST" }),
   bookings: () => request<Booking[]>("/bookings"),
   summary: () => request<Summary>("/bookings/summary"),
+
+  reminders: () => request<Reminders>("/me/reminders"),
+  updateReminders: (r: Partial<{ checkin_time: string; remind_minutes: number }>) =>
+    request<Reminders>("/me/reminders", { method: "PATCH", body: r }),
+  pushKey: () => request<{ key: string }>("/push/public-key"),
+  subscribe: (s: { endpoint: string; keys: { p256dh: string; auth: string } }) =>
+    request<{ ok: boolean }>("/push/subscriptions", { method: "POST", body: s }),
+  unsubscribe: (endpoint: string) =>
+    request<void>(`/push/subscriptions?endpoint=${encodeURIComponent(endpoint)}`, { method: "DELETE" }),
+  testPush: () => request<{ sent: number }>("/push/test", { method: "POST" }),
+  checkins: (day?: string) => request<CheckIn[]>(`/checkins${day ? `?day=${day}` : ""}`),
+  answerCheckin: (routineId: number, day: string, body: { status: "going" | "skipped"; departure_time?: string | null }) =>
+    request<CheckIn>(`/checkins/${routineId}/${day}`, { method: "PUT", body }),
 };

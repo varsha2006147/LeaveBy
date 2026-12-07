@@ -68,3 +68,9 @@ export const PROVIDERS: Record<string, { name: string; how: string }> = {
 };
 export const providerName = (p: string) => PROVIDERS[p]?.name ?? p.replace(/_/g, " ");
 export const vehicleName = (v: string) => ({ auto: "Auto", bike: "Bike taxi", cab: "Cab" })[v] ?? v;
+
+export function greeting(name?: string) {
+  const m = nowMinutesIST();
+  const part = m < 12 * 60 ? "Good morning" : m < 17 * 60 ? "Good afternoon" : "Good evening";
+  return name ? `${part}, ${name.split(" ")[0]}` : part;
+}

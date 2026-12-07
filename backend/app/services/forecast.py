@@ -75,15 +75,22 @@ def _estimate(providers: list[RideProvider], origin: Location, dest: Location, a
 
 
 def forecast(
-    db: Session, providers: list[RideProvider], routine: Routine, day: date, now: datetime | None = None
+    db: Session,
+    providers: list[RideProvider],
+    routine: Routine,
+    day: date,
+    now: datetime | None = None,
+    usual: time | None = None,
 ) -> dict:
+    """`usual` overrides the routine's departure time for this day (from a check-in)."""
     now = now or datetime.now(timezone.utc)
+    usual = usual or routine.departure_time
     origin = Location(float(routine.origin.lat), float(routine.origin.lng))
     dest = Location(float(routine.destination.lat), float(routine.destination.lng))
     history = _history_by_minute(db, routine.id, now)
 
     slots = []
-    for at in _slots(routine.departure_time, day):
+    for at in _slots(usual, day):
         target = _minute_of_day(at)
         nearby = [p for t, p in history.items() if abs(_minute_of_day(t) - target) <= STEP_MIN / 2]
         if len(nearby) >= MIN_SAMPLES:
@@ -96,15 +103,15 @@ def forecast(
     if not slots:
         raise LookupError("No provider returned an auto fare for this routine")
 
-    usual_t = routine.departure_time.replace(second=0, microsecond=0)
+    usual_t = usual.replace(second=0, microsecond=0)
     by_time = {s["time"]: s for s in slots}
-    usual = by_time.get(usual_t) or min(slots, key=lambda s: abs(_dt(s["time"]) - _dt(usual_t)))
-    before = [s for s in slots if s["time"] <= usual_t] or [usual]
+    usual_slot = by_time.get(usual_t) or min(slots, key=lambda s: abs(_dt(s["time"]) - _dt(usual_t)))
+    before = [s for s in slots if s["time"] <= usual_t] or [usual_slot]
     floor = min(s["price"] for s in before)
     good = [s for s in before if s["price"] - floor <= GOOD_ENOUGH]
     pick = max(good, key=lambda s: s["time"])  # latest good-enough slot
-    if usual["price"] - pick["price"] < MIN_SAVING:
-        pick = usual
+    if usual_slot["price"] - pick["price"] < MIN_SAVING:
+        pick = usual_slot
     late_t = (_dt(usual_t) + timedelta(minutes=LATE_MIN)).time()
     late = by_time.get(late_t) or slots[-1]
 
@@ -112,10 +119,10 @@ def forecast(
         "routine_id": routine.id,
         "date": day.isoformat(),
         "usual_time": usual_t,
-        "usual_price": usual["price"],
+        "usual_price": usual_slot["price"],
         "leave_by": pick["time"],
         "leave_by_price": pick["price"],
-        "saving": max(Decimal("0"), usual["price"] - pick["price"]),
+        "saving": max(Decimal("0"), usual_slot["price"] - pick["price"]),
         "late_time": late["time"],
         "late_price": late["price"],
         "slots": slots,

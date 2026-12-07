@@ -259,12 +259,65 @@ Then it recommends: the **latest** slot, no later than your usual time, within �
 
 ---
 
+## 10. Stage 3: reminders (Celery, Redis, Web Push)
+
+### The moving parts
+
+```
+ Beat ──every minute──▶ Redis queue ──▶ Worker runs tick() ──▶ push service ──▶ phone
+ (clock)                (broker)        (reminders.py)        (Google/Apple)    sw.js shows it
+                                                                                  │ tap "Book"
+ API  ◀──────────────── POST /notifications/action {token, action} ───────────────┘
+```
+
+- **Redis** holds tasks waiting to run.
+- **Beat** puts a `tick` task on the queue once a minute. There must be only **one** Beat, or every reminder goes out twice.
+- **Worker** runs `run_tick()`.
+
+Why not a `while True` loop inside FastAPI? You'd run several API copies in production, and each would send its own reminders. Beat schedules each tick once, and workers scale separately from the web server.
+
+### `services/reminders.py`: one tick
+
+For each active routine, every minute:
+
+1. **Night check-in** at your `checkin_time` (default 9 pm), if the routine runs tomorrow. It works out tomorrow's leave-by and sends "Going to College tomorrow? Leave by 8:15 to pay about ₹106", with **Yes** and **Skip** buttons.
+2. **Price logging** every 5 minutes in the ±30-minute window on routine days, so the forecast learns your route even when you don't open the app.
+3. **Morning alert** at `remind_minutes` before the leave-by time. It first **pre-loads** fresh fares (logged like any check), then sends "Leave by 8:15. Meter auto ₹106, 4 min away", with a **Book ₹106** button.
+
+Each step writes to the day's **CheckIn** row (`checkin_sent_at`, `morning_sent_at`, `planned_leave_by`). That row is how a step runs **exactly once** even though the tick repeats every minute. It's also why a missed tick does no harm: the next one catches up, because every check is a time *window*, not an exact minute.
+
+`run_tick(db, providers, sender, now)` takes the clock and the push sender as arguments. That's what lets the tests in `tests/test_reminders.py` say "it's Monday 9 pm" without Celery, Redis, or a phone.
+
+### Web Push and VAPID
+
+1. The browser subscribes using our **public** VAPID key. It gets back an endpoint URL on Google's, Mozilla's or Apple's push service, plus two encryption keys. We store all three (`PushSubscription`).
+2. To send, `pywebpush` encrypts the payload for that browser and signs the request with our **private** key.
+3. A `404`/`410` from the push service means the user unsubscribed, so we delete the row.
+
+### Buttons that work without opening the app
+
+The service worker (`frontend/public/sw.js`) has no login. Each notification carries a **one-time token**. The database stores only its SHA-256 **hash**, like a password. `POST /notifications/action` finds the CheckIn by hash, does exactly that one action, and clears the hash. A leaked or replayed token does nothing, and the booking still goes through every check from stage 2 (fresh quote, not already booked).
+
+### Honest limits
+- Web notifications can't ring like an alarm or get past silent mode. The morning alert vibrates and stays on screen (`requireInteraction`). A true alarm needs a native Android app.
+- iPhone delivers web notifications only to apps added to the Home Screen (iOS 16.4+), and doesn't show action buttons. Tapping opens the app instead.
+
+**Questions**
+- What would happen if two Beat processes ran? Which column would still stop most duplicates, and why not all of them?
+- Why does the morning alert fetch fares at send time instead of reusing last night's forecast price?
+- Why store `hash(token)` rather than the token? What does an attacker who reads the database get?
+- The check-in window is 30 minutes. What breaks if it's exactly one minute?
+
+**Exercise:** add a third morning-alert button, "5 more minutes", that re-sends the alert 5 minutes later. Hint: a new token type, and moving `morning_sent_at` is all it needs.
+
+---
+
 ## Known limitations (on purpose, fixed in later stages)
 
 - **Auth is fake** (`X-User-Id`). Next: phone OTP + JWT.
 - **Times**: DB datetimes are stored in UTC. `departure_time` is local (IST) wall-clock time.
 - **Booking is simulated.** Only the mock meter provider "books", and bookings are marked `simulated`.
-- **No scheduler yet.** Night-before check-in and morning pre-fetch come with Celery + Redis in stage 3.
+- **Reminders need HTTPS to reach a real phone.** Browsers only allow push on HTTPS (or localhost), so deploy, or use a tunnel like ngrok, to try it on your phone.
 - **Mock fares are illustrative**, not real tariffs.
 
 ## What's next
@@ -272,7 +325,7 @@ Then it recommends: the **latest** slot, no later than your usual time, within �
 | Stage | Adds |
 |---|---|
 | 2 | Real auth (OTP + JWT) |
-| 3 | Redis + Celery + Beat: scheduled price logging, check-ins, pre-fetch |
+| 3 | ✅ Redis + Celery + Beat: scheduled price logging, check-ins, pre-fetch, Web Push |
 | 4 | Booking state machine (accepted, arriving, cancelled) |
 | 5 | Web Push notifications |
 | 6 | Real Namma Yatri / Beckn adapter |

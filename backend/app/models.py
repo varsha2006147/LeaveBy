@@ -6,12 +6,15 @@ Relationships:
     Routine 1──* Quote  (every price we ever fetch is logged here — this is the
                          dataset v2's "leave earlier, save money" feature needs)
     Quote   1──1 Booking (a booking always starts from a specific quote the user saw)
+    User    1──* PushSubscription (one per browser/phone that allowed notifications)
+    Routine 1──* CheckIn  (one per routine per day: going? skipped? which time? what did we send?)
 """
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -19,6 +22,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Time,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -36,6 +40,9 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(100))
     phone: Mapped[str] = mapped_column(String(15), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Reminder settings. Local (IST) wall-clock time, like departure_time.
+    checkin_time: Mapped[time] = mapped_column(Time, default=time(21, 0))  # night-before "going tomorrow?"
+    remind_minutes: Mapped[int] = mapped_column(Integer, default=10)  # morning alert this long before leave-by
 
     places: Mapped[list["Place"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     routines: Mapped[list["Routine"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -121,3 +128,44 @@ class Booking(Base):
 
     # "This month's bookings for user X" is the summary query.
     __table_args__ = (Index("ix_bookings_user_created", "user_id", "created_at"),)
+
+
+class PushSubscription(Base):
+    """A browser's Web Push endpoint. The push service (Google/Mozilla/Apple) gives us
+    the endpoint URL and two keys; we need all three to send an encrypted message."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(500), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CheckIn(Base):
+    """One row per routine per day. It is both the user's answer ("going at 8:30" /
+    "skip") and the scheduler's memory of what it already did, so every step runs
+    exactly once even though the scheduler ticks every minute."""
+
+    __tablename__ = "checkins"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    routine_id: Mapped[int] = mapped_column(ForeignKey("routines.id", ondelete="CASCADE"))
+    day: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | going | skipped
+    departure_time: Mapped[time | None] = mapped_column(Time, nullable=True)  # override for this day only
+    planned_leave_by: Mapped[time | None] = mapped_column(Time, nullable=True)
+    checkin_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    morning_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Notification buttons act without opening the app, so they carry a one-time token
+    # instead of the user's id. We store only a hash, like a password.
+    checkin_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    book_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    book_quote_id: Mapped[int | None] = mapped_column(ForeignKey("quotes.id", ondelete="SET NULL"), nullable=True)
+
+    routine: Mapped[Routine] = relationship()
+
+    __table_args__ = (UniqueConstraint("routine_id", "day", name="uq_checkin_routine_day"),)

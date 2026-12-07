@@ -4,6 +4,7 @@ import { api, type Day, type Routine } from "../api";
 import { Path } from "../components";
 import { DAYS, DAY_NAME, DAY_SHORT, daysText } from "../format";
 import { useApp } from "../state";
+import RemindersCard from "./RemindersCard";
 
 function RoutineCard({ r, onChange }: { r: Routine; onChange: () => void }) {
   const [confirm, setConfirm] = useState(false);
@@ -74,6 +75,8 @@ export default function Routines() {
         </div>
       )}
       {routines?.map((r) => <RoutineCard key={r.id} r={r} onChange={reload} />)}
+
+      <RemindersCard />
 
       <div className="push" style={{ marginTop: 24 }}>
         <p className="small muted" style={{ textAlign: "center" }}>Signed in as {user?.name}, {user?.phone}</p>

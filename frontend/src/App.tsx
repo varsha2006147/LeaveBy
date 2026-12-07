@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { TabBar } from "./components";
+import CheckIn from "./screens/CheckIn";
 import Rides from "./screens/Rides";
 import Routines from "./screens/Routines";
 import Setup from "./screens/Setup";
@@ -24,6 +25,7 @@ function Shell() {
         <Route path="/" element={<Today />} />
         <Route path="/routines" element={<Routines />} />
         <Route path="/rides" element={<Rides />} />
+        <Route path="/checkin" element={<CheckIn />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {showTabs && <TabBar />}
